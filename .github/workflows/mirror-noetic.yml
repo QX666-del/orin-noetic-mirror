@@ -1,0 +1,144 @@
+name: Mirror Official Noetic ARM64 to GHCR
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  mirror:
+    name: Pull official image and push to GHCR
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+
+    steps:
+      - name: Show runner and Docker information
+        run: |
+          set -euo pipefail
+
+          echo "========== GitHub Runner =========="
+          uname -a
+
+          echo
+          echo "========== Docker =========="
+          docker version
+
+          echo
+          echo "========== Disk =========="
+          df -h /
+
+      - name: Log in to GitHub Container Registry
+        run: |
+          set -euo pipefail
+
+          echo "${{ secrets.GITHUB_TOKEN }}" |
+            docker login ghcr.io \
+              --username "${{ github.actor }}" \
+              --password-stdin
+
+      - name: Pull official ROS Noetic ARM64 image
+        run: |
+          set -euo pipefail
+
+          SRC="docker.io/library/ros:noetic-ros-base-focal"
+
+          echo "========== Pull official image =========="
+          echo "Source: $SRC"
+          echo "Platform: linux/arm64/v8"
+
+          docker pull \
+            --platform linux/arm64/v8 \
+            "$SRC"
+
+          echo
+          echo "========== Verify source image =========="
+
+          META="$(
+            docker image inspect "$SRC" \
+              --format 'OS={{.Os}} ARCH={{.Architecture}} ID={{.Id}}'
+          )"
+
+          echo "$META"
+
+          OS="$(
+            docker image inspect "$SRC" \
+              --format '{{.Os}}'
+          )"
+
+          ARCH="$(
+            docker image inspect "$SRC" \
+              --format '{{.Architecture}}'
+          )"
+
+          if [ "$OS" != "linux" ]; then
+            echo "FAIL: source image OS is not linux"
+            exit 1
+          fi
+
+          if [ "$ARCH" != "arm64" ]; then
+            echo "FAIL: source image architecture is not arm64"
+            exit 1
+          fi
+
+          echo "SOURCE_IMAGE_ARM64_PASS"
+
+      - name: Tag and push image to GHCR
+        run: |
+          set -euo pipefail
+
+          SRC="docker.io/library/ros:noetic-ros-base-focal"
+
+          OWNER="$(
+            printf '%s' "$GITHUB_REPOSITORY_OWNER" |
+              tr '[:upper:]' '[:lower:]'
+          )"
+
+          DST="ghcr.io/${OWNER}/ros-noetic-arm64:official"
+
+          echo "========== Destination =========="
+          echo "$DST"
+
+          docker tag "$SRC" "$DST"
+
+          docker push "$DST"
+
+          echo
+          echo "========== Published image =========="
+          echo "$DST"
+
+          {
+            echo "## ROS Noetic ARM64 image published"
+            echo
+            echo "\`$DST\`"
+            echo
+            echo "Source:"
+            echo
+            echo "\`$SRC\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Final verification
+        run: |
+          set -euo pipefail
+
+          OWNER="$(
+            printf '%s' "$GITHUB_REPOSITORY_OWNER" |
+              tr '[:upper:]' '[:lower:]'
+          )"
+
+          DST="ghcr.io/${OWNER}/ros-noetic-arm64:official"
+
+          echo "========== Final metadata =========="
+
+          docker image inspect "$DST" \
+            --format 'OS={{.Os}} ARCH={{.Architecture}} ID={{.Id}}'
+
+          ARCH="$(
+            docker image inspect "$DST" \
+              --format '{{.Architecture}}'
+          )"
+
+          test "$ARCH" = "arm64"
+
+          echo "GHCR_NOETIC_ARM64_PUSH_PASS"
